@@ -1,0 +1,14 @@
+راسلني - تقرير دمج Stage 3
+
+تم دمج:
+- PresenceTracker.tsx مع تنظيف الاشتراك عند إغلاق المكوّن.
+- إضافة PresenceTracker إلى app/(app)/layout.tsx.
+- scripts/build-fcm-sw.mjs لتوليد Firebase messaging service worker.
+- توليد public/firebase-messaging-sw.js.
+
+ملاحظات مهمة:
+- لم يتم استبدال src/app/(app)/chats/page.tsx بكود Stage 3 المرسل؛ لأن بنية صفحة المحادثات الحالية وواجهات MessageBubble الحالية تستخدم واجهات props مختلفة (isRead)، واستبدالها مباشرة قد يكسر البناء. يجب مواءمة الصفحة ومكوّن الرسالة معاً قبل اعتمادها.
+- لم يتم اعتبار E2EE أو إيصالات القراءة أو التوجيه أو الإشعارات مكتملة أو مختبرة وظيفياً.
+- ملف Firebase worker الحالي يستخدم قيم placeholder لأن متغيرات Firebase الخمسة غير موجودة في .env.local. يجب ضبطها قبل تفعيل FCM.
+- PresenceTracker يتطلب وجود الحقول profiles.is_online وprofiles.last_seen_at وسياسة RLS تسمح للمستخدم بتحديث ملفه.
+- يلزم تشغيل npm install ثم npm run build، ثم اختبار Supabase Realtime وFCM وLiveKit على بيئة فعلية.
