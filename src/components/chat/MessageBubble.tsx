@@ -1,17 +1,17 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { CheckCheck, Copy, Edit3, FileText, Forward, MapPin, Pin, Reply, Smile, Trash2, UserCheck, Download } from "lucide-react";
+import { Check, CheckCheck, Copy, Edit3, FileText, Forward, MapPin, Pin, Reply, Smile, Trash2, UserCheck, Download } from "lucide-react";
 import { getSignedMediaUrl } from "@/lib/media/compress";
 import { AudioMessageBubble } from "./AudioMessageBubble";
 
 const QUICK_EMOJIS = ["❤️", "👍", "😂", "😮", "😢", "🙏"];
 
 export function MessageBubble({
-  msg, mine, isRead, replyQuote, reactions, selected, selectionMode,
+  msg, mine, isRead, isDelivered = false, replyQuote, reactions, selected, selectionMode,
   onToggleSelect, onReply, onEdit, onCopy, onForward, onPin, onReact, onDeleteForMe, onDeleteForEveryone,
 }: {
-  msg: any; mine: boolean; isRead: boolean; replyQuote?: string | null;
+  msg: any; mine: boolean; isRead: boolean; isDelivered?: boolean; replyQuote?: string | null;
   reactions: { emoji: string; count: number }[]; selected: boolean; selectionMode: boolean;
   onToggleSelect: () => void; onReply: () => void; onEdit: () => void; onCopy: () => void;
   onForward: () => void; onPin: () => void; onReact: (emoji: string) => void;
@@ -82,7 +82,7 @@ export function MessageBubble({
           {msg.is_pinned && <Pin className="h-2.5 w-2.5" />}
           {msg.is_edited && <span>تم التعديل •</span>}
           <span>{new Date(msg.created_at).toLocaleTimeString("ar-IQ", { hour: "2-digit", minute: "2-digit" })}</span>
-          {mine && <CheckCheck className={`h-3.5 w-3.5 ${isRead ? "text-sky-500" : ""}`} />}
+          {mine && (isDelivered ? <CheckCheck className={`h-3.5 w-3.5 ${isRead ? "text-sky-500" : ""}`} /> : <Check className="h-3.5 w-3.5" />)}
         </div>
 
         {!msg.deleted_for_everyone && !selectionMode && (

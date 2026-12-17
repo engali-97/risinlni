@@ -15,8 +15,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <AppNavbar isAdmin={profile?.role === "admin"} />
+    <div className="flex min-h-[100dvh] flex-col pb-[62px]">
+      <AppNavbar />
       <IncomingCallListener />
       <PushInit />
       <PresenceTracker />

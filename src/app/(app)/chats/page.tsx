@@ -2,10 +2,11 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   Search, Users, Phone, Video, Paperclip, Send, Archive, MoreVertical,
   MapPin, Smile, ArrowRight, Trash2, Forward, CheckSquare, MessageSquarePlus,
-  CircleDot, Settings, Pin, PhoneMissed, PhoneIncoming, PhoneOutgoing,
+  Pin, PhoneMissed, PhoneIncoming, PhoneOutgoing,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { compressImageFile } from "@/lib/media/compress";
@@ -17,9 +18,11 @@ const STICKERS = ["👍", "❤️", "😂", "🔥", "🎉", "🤲", "🌹", "�
 
 export default function WhatsAppChatsPage() {
   const supabase = createClient();
+  const searchParams = useSearchParams();
   const [meId, setMeId] = useState("");
   const [tab, setTab] = useState<"chats" | "contacts" | "groups" | "calls">("chats");
   const [showArchived, setShowArchived] = useState(false);
+  const [chatFilter, setChatFilter] = useState<"all" | "unread" | "favorites" | "groups">("all");
 
   const [convs, setConvs] = useState<any[]>([]);
   const [contacts, setContacts] = useState<any[]>([]);
@@ -28,6 +31,8 @@ export default function WhatsAppChatsPage() {
 
   const [messages, setMessages] = useState<any[]>([]);
   const [reactionsMap, setReactionsMap] = useState<Record<string, { emoji: string; count: number }[]>>({});
+  const [deliveredMessageIds, setDeliveredMessageIds] = useState<string[]>([]);
+  const [readMessageIds, setReadMessageIds] = useState<string[]>([]);
   const [text, setText] = useState("");
   const [inChatSearch, setInChatSearch] = useState("");
   const [showInChatSearch, setShowInChatSearch] = useState(false);
@@ -68,6 +73,12 @@ export default function WhatsAppChatsPage() {
   }
 
   useEffect(() => {
+    const requestedTab = searchParams.get("tab");
+    if (requestedTab === "groups" || requestedTab === "calls" || requestedTab === "chats") setTab(requestedTab);
+    else setTab("chats");
+  }, [searchParams]);
+
+  useEffect(() => {
     supabase.auth.getUser().then(({ data }) => {
       if (data.user) {
         setMeId(data.user.id);
@@ -78,11 +89,24 @@ export default function WhatsAppChatsPage() {
   }, []);
 
   async function loadMessages(convId: string) {
-    const { data } = await supabase.from("messages").select("*").eq("conversation_id", convId).order("created_at", { ascending: true }).limit(150);
-    setMessages(data || []);
+    const now = new Date().toISOString();
+    const { data } = await supabase.from("messages").select("*")
+      .eq("conversation_id", convId)
+      .or(`expires_at.is.null,expires_at.gt.${now}`)
+      .order("created_at", { ascending: true }).limit(150);
+    const activeMessages = (data || []).filter((m: any) => !m.expires_at || new Date(m.expires_at).getTime() > Date.now());
+    setMessages(activeMessages);
 
-    const msgIds = (data || []).map((m) => m.id);
+    const msgIds = activeMessages.map((m) => m.id);
     if (msgIds.length > 0) {
+      const { data: receipts } = await supabase.from("message_receipts").select("message_id,user_id,status").in("message_id", msgIds);
+      const otherReceipts = (receipts || []).filter((r) => r.user_id !== meId);
+      const delivered = new Set(otherReceipts.map((r) => r.message_id));
+      const read = new Set(otherReceipts.filter((r) => r.status === "read").map((r) => r.message_id));
+      const alreadyReadByMe = new Set((receipts || []).filter((r) => r.user_id === meId && r.status === "read").map((r) => r.message_id));
+      setDeliveredMessageIds(Array.from(delivered)); setReadMessageIds(Array.from(read));
+      const incoming = activeMessages.filter((m) => m.sender_id !== meId && !alreadyReadByMe.has(m.id)).map((m) => ({ message_id: m.id, user_id: meId, status: "read" }));
+      if (incoming.length) await supabase.from("message_receipts").upsert(incoming, { onConflict: "message_id,user_id" });
       const { data: reacts } = await supabase.from("message_reactions").select("message_id, emoji").in("message_id", msgIds);
       const map: Record<string, { emoji: string; count: number }[]> = {};
       for (const r of reacts || []) {
@@ -103,9 +127,11 @@ export default function WhatsAppChatsPage() {
     if (!selectedConv || !meId) return;
     loadMessages(selectedConv.conversation_id);
 
+    const expiryRefresh = window.setInterval(() => loadMessages(selectedConv.conversation_id), 60_000);
     const channel = supabase
       .channel(`wa-conv-${selectedConv.conversation_id}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "messages", filter: `conversation_id=eq.${selectedConv.conversation_id}` }, () => loadMessages(selectedConv.conversation_id))
+      .on("postgres_changes", { event: "*", schema: "public", table: "message_receipts" }, () => loadMessages(selectedConv.conversation_id))
       .on("broadcast", { event: "activity" }, ({ payload }) => {
         if (payload.userId !== meId) {
           setPeerAction(payload.action);
@@ -114,7 +140,7 @@ export default function WhatsAppChatsPage() {
       })
       .subscribe();
 
-    return () => { supabase.removeChannel(channel); };
+    return () => { window.clearInterval(expiryRefresh); supabase.removeChannel(channel); };
   }, [selectedConv?.conversation_id, meId]);
 
   async function handleGlobalSearch(q: string) {
@@ -251,30 +277,58 @@ export default function WhatsAppChatsPage() {
   }
 
   const pinnedMsg = messages.find((m) => m.is_pinned && !m.deleted_for_everyone);
-  const visibleMessages = inChatSearch.trim() ? messages.filter((m) => m.content?.toLowerCase().includes(inChatSearch.toLowerCase())) : messages;
+  const visibleMessages = inChatSearch.trim() ? messages.filter((m) => `${m.content || ""} ${m.message_type || ""}`.toLowerCase().includes(inChatSearch.toLowerCase())) : messages;
+
+  // When searching, retrieve older pages too instead of searching only the latest 150 messages.
+  useEffect(() => {
+    if (!selectedConv || !inChatSearch.trim()) return;
+    let cancelled = false;
+    (async () => {
+      const all: any[] = [];
+      for (let start = 0; start < 50000; start += 1000) {
+        const now = new Date().toISOString();
+        const { data, error } = await supabase.from("messages").select("*")
+          .eq("conversation_id", selectedConv.conversation_id)
+          .or(`expires_at.is.null,expires_at.gt.${now}`)
+          .order("created_at", { ascending: true }).range(start, start + 999);
+        if (error || !data?.length) break;
+        all.push(...data.filter((m: any) => !m.expires_at || new Date(m.expires_at).getTime() > Date.now()));
+        if (data.length < 1000) break;
+      }
+      if (!cancelled) setMessages(all);
+    })();
+    return () => { cancelled = true; };
+  }, [inChatSearch, selectedConv?.conversation_id]);
   const archivedCount = convs.filter((c) => c.is_archived).length;
-  const filteredConvs = convs.filter((c) => (tab === "groups" && c.conv_type !== "group" ? false : showArchived ? c.is_archived : !c.is_archived));
+  const filteredConvs = convs.filter((c) => {
+    if (tab === "groups" && c.conv_type !== "group") return false;
+    if (showArchived ? !c.is_archived : c.is_archived) return false;
+    if (chatFilter === "unread" && Number(c.unread_count) <= 0) return false;
+    if (chatFilter === "favorites" && !c.is_pinned) return false;
+    if (chatFilter === "groups" && c.conv_type !== "group") return false;
+    return true;
+  });
 
   return (
-    <div className="mx-auto grid h-[calc(100vh-57px)] max-w-7xl grid-cols-1 md:grid-cols-12">
-      <aside className={`flex-col border-e border-slate-200 bg-white md:col-span-4 md:flex dark:border-slate-800 dark:bg-[#111b21] ${selectedConv ? "hidden" : "flex"}`}>
-        <div className="flex items-center justify-between bg-[#008069] px-3 py-2.5 text-white dark:bg-[#202c33]">
-          <div className="flex gap-1 text-xs font-semibold">
-            {[{ id: "chats", label: "الدردشات" }, { id: "contacts", label: "جهات الاتصال" }, { id: "groups", label: "المجموعات" }, { id: "calls", label: "المكالمات" }].map((t) => (
-              <button key={t.id} type="button" onClick={() => setTab(t.id as any)} className={`rounded-lg px-2.5 py-1.5 transition ${tab === t.id ? "bg-white/20" : "opacity-80 hover:opacity-100"}`}>{t.label}</button>
-            ))}
+    <div className="mx-auto grid h-[calc(100dvh-62px)] max-w-7xl grid-cols-1 overflow-hidden bg-[#efeae2] md:grid-cols-12">
+      <aside className={`flex-col border-e border-[#e5e7eb] bg-white md:col-span-4 md:flex ${selectedConv ? "hidden" : "flex"}`}>
+        <div className="flex items-center justify-between bg-[#f0f2f5] px-4 py-4 text-[#111b21]">
+          <div>
+            <p className="text-xl font-extrabold tracking-tight">راسلني</p>
+            <p className="mt-0.5 text-[10px] font-semibold tracking-[0.22em] text-[#25d366]">RASELNI</p>
           </div>
-          <div className="flex items-center gap-1">
-            <Link href="/status" className="rounded-lg p-1.5 hover:bg-white/15"><CircleDot className="h-4 w-4" /></Link>
-            <button type="button" onClick={() => setShowGroupModal(true)} className="rounded-lg p-1.5 hover:bg-white/15"><Users className="h-4 w-4" /></button>
-            <Link href="/settings" className="rounded-lg p-1.5 hover:bg-white/15"><Settings className="h-4 w-4" /></Link>
-          </div>
+
         </div>
 
-        <div className="border-b border-slate-100 p-2.5 dark:border-slate-800">
+        {(tab === "chats" || tab === "groups") && <div className="flex gap-2 overflow-x-auto border-b border-[#f0f0f0] bg-white px-3 py-2.5 [scrollbar-width:none]">
+          {[{id:"all",label:"الكل"},{id:"unread",label:"غير المقروءة"},{id:"favorites",label:"المفضلة"},{id:"groups",label:"المجموعات"}].map((f) => <button key={f.id} type="button" onClick={() => { setChatFilter(f.id as any); if (f.id === "groups") setTab("groups"); else if (tab === "groups") setTab("chats"); }} className={`shrink-0 rounded-full px-4 py-2 text-xs font-bold transition ${chatFilter === f.id ? "bg-[#d9fdd3] text-[#075e54]" : "bg-[#f0f2f5] text-[#54656f] hover:bg-[#e8eaed]"}`}>{f.label}</button>)}
+          {tab === "groups" && <button type="button" onClick={() => setShowGroupModal(true)} className="shrink-0 rounded-full bg-[#00a884] px-3 py-2 text-xs font-bold text-white"><span className="inline-flex items-center gap-1"><Users className="h-3.5 w-3.5" /> إنشاء مجموعة</span></button>}
+        </div>}
+
+        <div className="border-b border-[#f0f0f0] bg-white p-3">
           <div className="relative">
             <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
-            <input type="text" value={globalQuery} onChange={(e) => handleGlobalSearch(e.target.value)} placeholder="ابحث أو ابدأ محادثة (الاسم / اليوزر / ID)..." className="w-full rounded-xl bg-slate-100 py-2 pe-3 ps-9 text-xs outline-none dark:bg-[#202c33]" />
+            <input type="text" value={globalQuery} onChange={(e) => handleGlobalSearch(e.target.value)} placeholder="ابحث أو ابدأ محادثة (الاسم / اليوزر / ID)..." className="w-full rounded-full bg-[#f0f2f5] py-3 pe-4 ps-10 text-sm text-[#111b21] placeholder:text-[#8696a0] outline-none ring-0 focus:ring-1 focus:ring-[#25d366]" />
           </div>
         </div>
 
@@ -318,21 +372,21 @@ export default function WhatsAppChatsPage() {
                 </button>
               )}
               {filteredConvs.map((c) => (
-                <button key={c.conversation_id} type="button" onClick={() => { setSelectedConv(c); setSelectedIds([]); }} className={`flex w-full items-center gap-3 border-b border-slate-100 px-3 py-3 text-start transition dark:border-slate-800/60 ${selectedConv?.conversation_id === c.conversation_id ? "bg-slate-100 dark:bg-[#2a3942]" : "hover:bg-slate-50 dark:hover:bg-[#202c33]"}`}>
-                  <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#00a884] font-bold text-white">
+                <button key={c.conversation_id} type="button" onClick={() => { setSelectedConv(c); setSelectedIds([]); }} className={`flex w-full items-center gap-3 border-b border-[#f0f0f0] px-4 py-3.5 text-start transition ${selectedConv?.conversation_id === c.conversation_id ? "bg-[#f0f2f5]" : "hover:bg-[#f7f8f8]"}`}>
+                  <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#00a884] to-[#075e54] text-lg font-bold text-white">
                     {c.title.slice(0, 1)}
                     {c.peer_online && <span className="absolute bottom-0 end-0 h-3 w-3 rounded-full border-2 border-white bg-emerald-400 dark:border-[#111b21]" />}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between">
-                      <p className="truncate text-sm font-semibold">{c.title}</p>
+                      <p className="truncate text-[15px] font-semibold text-[#111b21]">{c.title}</p>
                       <span className="text-[11px] text-slate-400">{c.last_message_at ? new Date(c.last_message_at).toLocaleTimeString("ar-IQ", { hour: "2-digit", minute: "2-digit" }) : ""}</span>
                     </div>
                     <div className="mt-0.5 flex items-center justify-between gap-2">
-                      <p className="truncate text-xs text-slate-500">{c.last_message_content || "ابدأ المراسلة الآن"}</p>
+                      <p className="truncate text-[13px] text-[#667781]">{c.last_message_content || "ابدأ المراسلة الآن"}</p>
                       <div className="flex items-center gap-1">
                         {c.is_pinned && <Pin className="h-3 w-3 text-slate-400" />}
-                        {Number(c.unread_count) > 0 && <span className="rounded-full bg-[#25d366] px-1.5 py-0.5 text-[10px] font-bold text-white">{c.unread_count}</span>}
+                        {Number(c.unread_count) > 0 && <span className="min-w-5 rounded-full bg-[#25d366] px-1.5 py-0.5 text-center text-[10px] font-bold text-[#082b22]">{c.unread_count}</span>}
                       </div>
                     </div>
                   </div>
@@ -343,7 +397,7 @@ export default function WhatsAppChatsPage() {
         </div>
       </aside>
 
-      <main className={`relative flex-col bg-[#efeae2] md:col-span-8 md:flex dark:bg-[#0b141a] ${selectedConv ? "flex" : "hidden"}`}>
+      <main style={{ background: "var(--raselni-chat-bg, #efeae2)" }} className={`relative flex-col md:col-span-8 md:flex ${selectedConv ? "flex" : "hidden"}`}>
         {!selectedConv ? (
           <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
             <h2 className="text-2xl font-light text-slate-700 dark:text-slate-200">راسلني للويب والهاتف</h2>
@@ -351,16 +405,16 @@ export default function WhatsAppChatsPage() {
           </div>
         ) : (
           <>
-            <header className="flex items-center justify-between bg-[#f0f2f5] px-3 py-2.5 dark:bg-[#202c33]">
+            <header className="flex items-center justify-between bg-[#f0f2f5] px-3 py-2.5">
               <div className="flex items-center gap-2.5">
                 <button type="button" onClick={() => setSelectedConv(null)} className="rounded-lg p-1.5 md:hidden"><ArrowRight className="h-5 w-5" /></button>
-                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#00a884] font-bold text-white">{selectedConv.title.slice(0, 1)}</div>
-                <div>
+                <button type="button" onClick={() => setShowInfo(true)} className="flex h-10 w-10 items-center justify-center rounded-full bg-[#00a884] font-bold text-white">{selectedConv.title.slice(0, 1)}</button>
+                <button type="button" onClick={() => setShowInfo(true)} className="text-start">
                   <h2 className="text-sm font-bold">{selectedConv.title}</h2>
                   <p className="text-[11px] text-[#008069] dark:text-emerald-400">
                     {peerAction === "recording" ? "يسجل مقطعاً صوتياً..." : peerAction === "typing" ? "يكتب الآن..." : selectedConv.peer_online ? "متصل الآن" : "اضغط على القائمة للمعلومات"}
                   </p>
-                </div>
+                </button>
               </div>
               <div className="flex items-center gap-1">
                 {selectedIds.length > 0 && <button type="button" onClick={deleteSelectedBatch} className="flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs text-white"><Trash2 className="h-3.5 w-3.5" /> حذف ({selectedIds.length})</button>}
@@ -372,15 +426,15 @@ export default function WhatsAppChatsPage() {
               </div>
             </header>
 
-            {showInChatSearch && <div className="bg-white px-4 py-2 dark:bg-[#202c33]"><input type="text" value={inChatSearch} onChange={(e) => setInChatSearch(e.target.value)} placeholder="ابحث داخل هذه المحادثة..." className="w-full rounded-lg bg-slate-100 px-3 py-1.5 text-xs outline-none dark:bg-[#111b21]" /></div>}
-            {pinnedMsg && <div className="flex items-center gap-2 border-b border-black/10 bg-white/80 px-4 py-1.5 text-xs dark:bg-[#182229]"><Pin className="h-3.5 w-3.5 text-[#00a884]" /><span className="truncate">مثبتة: {pinnedMsg.content}</span></div>}
+            {showInChatSearch && <div className="bg-white px-4 py-2"><input type="text" value={inChatSearch} onChange={(e) => setInChatSearch(e.target.value)} placeholder="ابحث داخل هذه المحادثة..." className="w-full rounded-lg bg-slate-100 px-3 py-1.5 text-xs outline-none dark:bg-[#111b21]" /></div>}
+            {pinnedMsg && <div className="flex items-center gap-2 border-b border-black/10 bg-white/80 px-4 py-1.5 text-xs"><Pin className="h-3.5 w-3.5 text-[#00a884]" /><span className="truncate">مثبتة: {pinnedMsg.content}</span></div>}
 
             <div className="flex-1 space-y-2 overflow-y-auto p-3 sm:p-5">
               {visibleMessages.map((m) => {
                 const quote = m.reply_to_id ? messages.find((x) => x.id === m.reply_to_id)?.content : null;
                 return (
                   <MessageBubble
-                    key={m.id} msg={m} mine={m.sender_id === meId} isRead={true} replyQuote={quote}
+                    key={m.id} msg={m} mine={m.sender_id === meId} isDelivered={deliveredMessageIds.includes(m.id)} isRead={readMessageIds.includes(m.id)} replyQuote={quote}
                     reactions={reactionsMap[m.id] || []} selected={selectedIds.includes(m.id)} selectionMode={selectedIds.length > 0}
                     onToggleSelect={() => setSelectedIds((prev) => prev.includes(m.id) ? prev.filter((x) => x !== m.id) : [...prev, m.id])}
                     onReply={() => setReplyTo(m)} onEdit={() => { setEditingMsg(m); setText(m.content); }}
@@ -396,23 +450,23 @@ export default function WhatsAppChatsPage() {
             </div>
 
             {showStickers && (
-              <div className="flex flex-wrap gap-2 border-t bg-white px-4 py-2 dark:border-slate-800 dark:bg-[#202c33]">
+              <div className="flex flex-wrap gap-2 border-t bg-white px-4 py-2">
                 {STICKERS.map((st) => <button key={st} type="button" onClick={() => { sendPayload({ message_type: "sticker", content: st }); setShowStickers(false); }} className="text-2xl hover:scale-125 transition">{st}</button>)}
               </div>
             )}
 
             {(replyTo || editingMsg) && (
-              <div className="flex items-center justify-between bg-[#f0f2f5] px-4 py-1.5 text-xs dark:bg-[#202c33]">
+              <div className="flex items-center justify-between bg-[#f0f2f5] px-4 py-1.5 text-xs">
                 <span className="truncate">{editingMsg ? `تعديل: ${editingMsg.content}` : `رد على: ${replyTo?.content}`}</span>
                 <button type="button" onClick={() => { setReplyTo(null); setEditingMsg(null); setText(""); }} className="font-bold text-rose-500">إلغاء</button>
               </div>
             )}
 
-            <form onSubmit={handleSendText} className="flex items-center gap-1.5 bg-[#f0f2f5] px-3 py-2 dark:bg-[#202c33]">
+            <form onSubmit={handleSendText} className="flex items-center gap-1.5 bg-[#f0f2f5] px-3 py-2">
               <button type="button" onClick={() => setShowStickers((v) => !v)} className="rounded-xl p-2 text-slate-600 dark:text-slate-300"><Smile className="h-5 w-5" /></button>
               <label className="cursor-pointer rounded-xl p-2 text-slate-600 dark:text-slate-300"><Paperclip className="h-5 w-5" /><input type="file" className="hidden" onChange={handleFileSelect} /></label>
               <button type="button" onClick={shareLocation} className="rounded-xl p-2 text-slate-600 dark:text-slate-300"><MapPin className="h-5 w-5" /></button>
-              <input type="text" value={text} onChange={(e) => { setText(e.target.value); broadcastActivity("typing"); }} placeholder="مراسلة..." className="flex-1 rounded-xl bg-white px-4 py-2 text-sm outline-none dark:bg-[#2a3942]" />
+              <input type="text" value={text} onChange={(e) => { setText(e.target.value); broadcastActivity("typing"); }} placeholder="مراسلة..." className="flex-1 rounded-xl bg-white px-4 py-2 text-sm outline-none " />
               {text.trim() ? <button type="submit" className="rounded-full bg-[#00a884] p-2.5 text-white"><Send className="h-4 w-4" /></button> : <VoiceRecorder onSendAudio={handleAudioSend} onRecordingStateChange={(rec) => rec && broadcastActivity("recording")} />}
             </form>
           </>

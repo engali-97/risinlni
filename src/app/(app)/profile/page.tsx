@@ -8,6 +8,7 @@ export default function ProfilePage() {
   const supabase = createClient();
   const [profile, setProfile] = useState<any>(null);
   const [fullName, setFullName] = useState("");
+  const [username, setUsername] = useState("");
   const [bio, setBio] = useState("");
   const [statusText, setStatusText] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -23,6 +24,7 @@ export default function ProfilePage() {
       if (data) {
         setProfile(data);
         setFullName(data.full_name);
+        setUsername(data.username || "");
         setBio(data.bio || "");
         setStatusText(data.status_text || "");
       }
@@ -33,8 +35,11 @@ export default function ProfilePage() {
     e.preventDefault();
     if (!profile) return;
     setSaving(true);
-    const { error } = await supabase.from("profiles").update({ full_name: fullName, bio, status_text: statusText }).eq("id", profile.id);
+    const cleanUsername = username.trim().toLowerCase();
+    if (!/^[a-z0-9_.]{3,24}$/.test(cleanUsername)) { setNotice("اسم المستخدم يجب أن يكون 3 إلى 24 حرفاً إنجليزياً أو رقماً أو _ أو ."); setSaving(false); return; }
+    const { error } = await supabase.from("profiles").update({ full_name: fullName, username: cleanUsername, bio, status_text: statusText }).eq("id", profile.id);
     setSaving(false);
+    if (!error) setProfile({ ...profile, full_name: fullName, username: cleanUsername, bio, status_text: statusText });
     setNotice(error ? error.message : "تم حفظ التعديلات بنجاح");
   }
 
@@ -93,7 +98,10 @@ export default function ProfilePage() {
         </div>
 
         <form onSubmit={handleSave} className="mt-6 space-y-4">
+          <label className="block text-xs text-slate-500">البريد الإلكتروني (للتغيير يلزم التحقق من البريد الجديد)</label>
+          <input type="email" value={profile.email || ""} readOnly className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900" />
           <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="الاسم الكامل" className="w-full rounded-xl border border-slate-300 bg-transparent px-4 py-2 text-sm dark:border-slate-700" />
+          <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="اسم المستخدم" className="w-full rounded-xl border border-slate-300 bg-transparent px-4 py-2 text-sm dark:border-slate-700" />
           <input type="text" value={statusText} onChange={(e) => setStatusText(e.target.value)} placeholder="الحالة الشخصية" className="w-full rounded-xl border border-slate-300 bg-transparent px-4 py-2 text-sm dark:border-slate-700" />
           <textarea rows={3} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="النبذة التعريفية" className="w-full rounded-xl border border-slate-300 bg-transparent px-4 py-2 text-sm dark:border-slate-700" />
           <button type="submit" disabled={saving} className="inline-flex items-center gap-2 rounded-xl bg-[#00a884] px-5 py-2.5 text-sm font-semibold text-white">

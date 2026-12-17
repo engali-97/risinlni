@@ -2,70 +2,52 @@
 
 import React from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { MessageSquare, CircleDot, User, Settings, LogOut, Sun, Moon, Globe, ShieldAlert } from "lucide-react";
-import { BrandLogo } from "./BrandLogo";
-import { useAppSettings } from "./ThemeAndLocaleProvider";
+import { usePathname, useSearchParams } from "next/navigation";
+import { MessageCircle, Phone, Settings, UserRound } from "lucide-react";
 
-export function AppNavbar({ isAdmin = false }: { isAdmin?: boolean }) {
+const items = [
+  { href: "/chats", label: "الدردشات", icon: MessageCircle, tab: "" },
+  { href: "/chats?tab=calls", label: "المكالمات", icon: Phone, tab: "calls" },
+  { href: "/profile", label: "حسابي", icon: UserRound, tab: "" },
+  { href: "/settings", label: "الإعدادات", icon: Settings, tab: "" },
+];
+
+export function AppNavbar() {
   const pathname = usePathname();
-  const router = useRouter();
-  const { locale, setLocale, theme, toggleTheme, t } = useAppSettings();
-
-  async function handleLogout() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
-    router.refresh();
-  }
-
-  const navItems = [
-    { href: "/chats", label: "المحادثات", icon: MessageSquare },
-    { href: "/status", label: "الحالات", icon: CircleDot },
-    { href: "/profile", label: t.profile, icon: User },
-    { href: "/settings", label: "الإعدادات", icon: Settings },
-    ...(isAdmin ? [{ href: "/admin", label: "الإدارة", icon: ShieldAlert }] : []),
-  ];
+  const searchParams = useSearchParams();
+  const queryTab = searchParams.get("tab") || "";
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-[#111b21]/95">
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-2">
-        <Link href="/chats">
-          <BrandLogo size={32} />
-        </Link>
+    <nav
+      aria-label="التنقل الرئيسي"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-[#e9edef] bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_18px_rgba(0,0,0,.06)] backdrop-blur-md dark:border-slate-800 dark:bg-[#111b21]/95"
+    >
+      <div className="mx-auto grid h-[62px] max-w-3xl grid-cols-4">
+        {items.map(({ href, label, icon: Icon, tab }) => {
+          const target = href.split("?")[0];
+          const active = pathname === target && (
+            target !== "/chats" || (tab ? queryTab === tab : !queryTab || queryTab === "chats")
+          );
 
-        <nav className="flex items-center gap-1 overflow-x-auto">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = pathname.startsWith(item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium whitespace-nowrap transition ${
-                  active
-                    ? "bg-[#00a884]/15 text-[#008069] dark:text-[#25d366]"
-                    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span className="hidden sm:inline">{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
-
-        <div className="flex items-center gap-1">
-          <button type="button" onClick={() => setLocale(locale === "ar" ? "en" : "ar")} className="rounded-xl p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800" title="Language">
-            <Globe className="h-4 w-4" />
-          </button>
-          <button type="button" onClick={toggleTheme} className="rounded-xl p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800" title="Theme">
-            {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
-          <button type="button" onClick={handleLogout} className="rounded-xl p-2 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40" title={t.logout}>
-            <LogOut className="h-4 w-4" />
-          </button>
-        </div>
+          return (
+            <Link
+              key={href}
+              href={href}
+              aria-current={active ? "page" : undefined}
+              className={`flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors ${
+                active ? "text-[#075e54] dark:text-[#25d366]" : "text-[#667781] dark:text-slate-400"
+              }`}
+            >
+              <span className={`flex h-8 w-14 items-center justify-center rounded-full transition-colors ${
+                active ? "bg-[#d9fdd3] dark:bg-[#075e54]/40" : ""
+              }`}>
+                <Icon className="h-[21px] w-[21px]" strokeWidth={active ? 2.4 : 1.8} />
+              </span>
+              <span>{label}</span>
+            </Link>
+          );
+        })}
       </div>
-    </header>
+    </nav>
   );
 }

@@ -82,6 +82,7 @@ function CallRoomContent() {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 targetUserIds: peerIds,
+                conversationId,
                 title: myProfile?.full_name || "مكالمة واردة",
                 body: initialType === "video" ? "يدعوك إلى مكالمة فيديو" : "يدعوك إلى مكالمة صوتية",
                 url: `/calls/${conversationId}?type=${initialType}&callId=${createdCall.id}`,
@@ -199,7 +200,7 @@ function CallRoomContent() {
   const formattedTime = `${String(Math.floor(durationSec / 60)).padStart(2, "0")}:${String(durationSec % 60).padStart(2, "0")}`;
 
   return (
-    <div className={minimized ? "fixed bottom-4 end-4 z-50 w-72 overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-2xl" : "relative flex h-[calc(100vh-57px)] flex-col justify-between bg-slate-950 text-white"}>
+    <div className={minimized ? "fixed bottom-4 end-4 z-50 w-72 overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-2xl" : "relative flex h-[calc(100vh-68px)] flex-col justify-between bg-slate-950 text-white"}>
       <audio ref={remoteAudioRef} autoPlay className="hidden" />
       <div className="z-10 flex items-center justify-between bg-black/40 px-4 py-3 backdrop-blur">
         <div>
