@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --raselni-green: #00a884;
+  --raselni-green-dark: #075e54;
+  --raselni-chat-bg: #efeae2;
+}
+
+html,
+body {
+  min-height: 100%;
+  margin: 0;
+  background: var(--raselni-chat-bg);
+}
+
+body {
+  color: #111b21;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Tahoma, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  touch-action: manipulation;
+}
+
+input,
+textarea {
+  min-width: 0;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #c8d1d5 transparent;
+}
+
+::selection {
+  color: #075e54;
+  background: #d9fdd3;
+}
+
+@media (max-width: 767px) {
+  html,
+  body {
+    overflow: hidden;
+  }
+
+  body {
+    min-height: 100dvh;
+  }
+}
